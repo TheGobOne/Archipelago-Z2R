@@ -10,8 +10,7 @@ import textwrap
 # The order of the Z2R app's ARCHIPELAGO_SPELL_HINT_ITEMS: each placeholder's last byte is 0xA0 + its position
 SPELL_HINT_ITEMS = ("Trophy", "Medicine", "Child", "Mirror", "Water", "Downstab", "Upstab")
 
-# The name of each location in Z2R's own world, as the hint says it (two lines of 11 characters). A location not
-# listed here is named SOMEWHERE.
+# Short hint names for Z2R locations, in any Z2R slot. Unlisted ones say SOMEWHERE.
 HINT_LOCATION_NAMES: dict[str, str] = {
     "WEST_CAVE_MAGIC_CONTAINER": "MC CAVE",
     "WEST_CAVE_HEART_CONTAINER": "HC CAVE",
@@ -48,8 +47,7 @@ HINT_LOCATION_NAMES: dict[str, str] = {
 
 OTHER_GAME_LOCATION = "ANOTHER GAME"
 
-# Short names of other games' locations, by game, for hints about an item in another world. A location not listed
-# here is named by its own name, cut to fit, or else by "IN <GAME>".
+# Short names for other games' locations. Unlisted ones use their own name, cut to two lines.
 OTHER_GAME_LOCATION_NAMES: dict[str, dict[str, str]] = {
     "ZORA": {
         "Armos": "ARMOS",
@@ -109,20 +107,15 @@ def _two_lines(text: str) -> list[str] | None:
 
 def spell_hint_text(item: str, owner: str, location: str, same_game: bool, own: bool = False,
                     game: str = "") -> str:
-    """The hint for a spell item of this slot that sits in `location`. Another player's item: "<ITEM> AT", the owner's
-    name (cut to 11 characters), then the location. This slot's own item: "YOUR <ITEM> AT" then the location.
-    In this world the location is its short name, or SOMEWHERE if it won't fit. In another game it is the short name
-    if there is one, else the location's own name, else the game's name, else ANOTHER GAME. Each is cut to fit two
-    lines, so the NPC never keeps the AP HINT placeholder."""
+    """Hint text for a spell item of this slot at `location`, as $-separated lines of up to 11 characters."""
     if same_game:
         lines = _two_lines(HINT_LOCATION_NAMES.get(location, "SOMEWHERE")) or _two_lines("SOMEWHERE")
     else:
         short = ((zora_level_name(location) if game == "ZORA" else None)
                  or OTHER_GAME_LOCATION_NAMES.get(game, {}).get(location))
-        game_name = _clean(game)
-        candidates = [short, _clean(location), f"IN {game_name}" if game_name else ""]
-        lines = next((fit for text in candidates if text and (fit := _two_lines(text))), None) \
-            or _two_lines(OTHER_GAME_LOCATION)
+        # Something beats nothing: a long name is cut to its first two lines
+        lines = (_two_lines(short or "") or textwrap.wrap(_clean(location), NAME_LENGTH)[:2]
+                 or _two_lines(f"IN {_clean(game)}" if _clean(game) else OTHER_GAME_LOCATION))
     if own:
         head = textwrap.wrap(f"YOUR {item.upper()} AT", NAME_LENGTH, break_long_words=False)
         return "$".join([*head[:2], *lines])

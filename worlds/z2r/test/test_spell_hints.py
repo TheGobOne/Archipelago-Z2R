@@ -24,9 +24,9 @@ class SpellHintTextTest(unittest.TestCase):
         text = spell_hint_text("Water", "Gob Is Very Long", "WEST_GRASS", True)
         self.assertEqual(text.split("$")[1], "GOB IS VERY")
 
-    def test_other_game_location_is_generic(self) -> None:
+    def test_unknown_game_uses_cut_location_name(self) -> None:
         self.assertEqual(spell_hint_text("Mirror", "Tetra", "Tantegel Treasury Chest 1", False),
-                         "MIRROR AT$TETRA$ANOTHER$GAME")
+                         "MIRROR AT$TETRA$TANTEGEL$TREASURY")
 
     def test_dwr_location_uses_its_short_name(self) -> None:
         self.assertEqual(spell_hint_text("Medicine", "Gob-DWR", "Garin's Grave Chest 3", False, game="DWR"),
@@ -63,19 +63,21 @@ class SpellHintTextTest(unittest.TestCase):
     def test_unlisted_own_world_location_is_somewhere(self) -> None:
         self.assertEqual(spell_hint_text("Water", "Tetra", "NOT_A_REAL_LOC", True), "WATER AT$TETRA$SOMEWHERE")
 
-    def test_location_too_long_falls_back_instead_of_none(self) -> None:
+    def test_long_location_is_cut_to_two_lines(self) -> None:
         text = spell_hint_text("Water", "Tetra", "Some Extremely Long Location Name Here", False, game="DWR")
-        self.assertEqual(text, "WATER AT$TETRA$IN DWR")
+        self.assertEqual(text, "WATER AT$TETRA$SOME$EXTREMELY")
+        self.assertEqual(spell_hint_text("Water", "Tetra", "M" * 30, False, game="X"),
+                         "WATER AT$TETRA$MMMMMMMMMMM$MMMMMMMMMMM")
 
-    def test_other_game_location_fits_or_uses_game_name(self) -> None:
+    def test_other_game_location_name(self) -> None:
         self.assertEqual(spell_hint_text("Trophy", "Tetra", "Armos", False, game="ZORA"),
                          "TROPHY AT$TETRA$ARMOS")
-        self.assertEqual(spell_hint_text("Trophy", "Tetra", "Some Extremely Long Location", False, game="ZELDA"),
-                         "TROPHY AT$TETRA$IN ZELDA")
         self.assertEqual(spell_hint_text("Trophy", "Tetra", "Garin's Grave Thing", False, game="ZELDA"),
                          "TROPHY AT$TETRA$GARINS$GRAVE THING")
-        self.assertEqual(spell_hint_text("Trophy", "Tetra", "Some Extremely Long Location", False),
-                         "TROPHY AT$TETRA$ANOTHER$GAME")
+        # No usable name: the game's name, then ANOTHER GAME
+        self.assertEqual(spell_hint_text("Trophy", "Tetra", "~~", False, game="ZELDA"), "TROPHY AT$TETRA$IN ZELDA")
+        self.assertEqual(spell_hint_text("Trophy", "Tetra", "", False, game="ZELDA"), "TROPHY AT$TETRA$IN ZELDA")
+        self.assertEqual(spell_hint_text("Trophy", "Tetra", "", False), "TROPHY AT$TETRA$ANOTHER$GAME")
 
     def test_unplaced_items_still_get_text(self) -> None:
         for item in SPELL_HINT_ITEMS:
