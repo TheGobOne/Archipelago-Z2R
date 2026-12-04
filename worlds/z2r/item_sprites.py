@@ -120,7 +120,8 @@ ITEM_TILES: dict[str, list[Tile]] = {
     "Upstab": [Tile(0x1A200)],
     "Downstab": [Tile(0x1A220)],
     "Shield Spell": [Tile(0x1A3A0), Tile(0x1A3A0, 1, True)],
-    "Jump Spell": [Tile(0x1A140), Tile(0x1A120, 1)],
+    # The game draws tiles $D3 (arrow) left, $D5 (boot) right and flipped; CHR.JumpTiles has them swapped
+    "Jump Spell": [Tile(0x1A120), Tile(0x1A140, 1, True)],
     "Life Spell": [Tile(0x1A160), Tile(0x1A180, 1, True)],
     "Fairy Spell": [Tile(0x86A0)],
     "Fire Spell": [Tile(0x1A0E0), Tile(0x1A100, 1)],
