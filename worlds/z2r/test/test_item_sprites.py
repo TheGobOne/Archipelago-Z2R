@@ -154,11 +154,17 @@ class TestItemSprite(unittest.TestCase):
         self.assertEqual(sprite, HEART_HALF + HEART_HALF)
 
     def test_wide_sprite_right_half_is_stored_mirrored(self) -> None:
-        # Jump: left tile, then a different, unflipped right tile; stored mirrored so the game's flip shows it as is
+        # Fire: left tile, then a different, unflipped right tile; stored mirrored so the game's flip shows it as is
         right = item_sprites.encode([[1, 2, 3, 0, 0, 0, 0, 0]] * 16)
-        sprite = item_sprites.wide_item_sprite("Jump Spell", {0x1A140: CANDLE, 0x1A120: right})
+        sprite = item_sprites.wide_item_sprite("Fire Spell", {0x1A0E0: CANDLE, 0x1A100: right})
         self.assertEqual(sprite[:32], CANDLE)
         self.assertEqual(item_sprites.decode(sprite[32:])[0], [0, 0, 0, 0, 0, 3, 2, 1])
+
+    def test_jump_sprite_is_arrow_left_and_boot_right(self) -> None:
+        # Jump: arrow ($1A120) left, boot ($1A140) right and flipped, as the game draws them
+        boot = item_sprites.encode([[1, 2, 3, 0, 0, 0, 0, 0]] * 16)
+        sprite = item_sprites.wide_item_sprite("Jump Spell", {0x1A120: CANDLE, 0x1A140: boot})
+        self.assertEqual(sprite, CANDLE + boot)
 
     def test_wide_sprite_of_narrow_item_has_blank_right(self) -> None:
         self.assertEqual(item_sprites.wide_item_sprite("Candle", {0x88C0: CANDLE}), CANDLE + item_sprites.BLANK)
