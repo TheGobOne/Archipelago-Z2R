@@ -16,7 +16,7 @@ class PickupMessageTextTest(unittest.TestCase):
     def test_long_names_are_cut_to_fit(self) -> None:
         text = Client.pickup_message("Progressive Ultra Mega Upgrade", "A Very Long Player", False)
         self.assertLessEqual(len(text), Client.HUD_MESSAGE_WIDTH)
-        self.assertEqual(text, "SENT ULTRA TO A VERY LONG")
+        self.assertEqual(text, "SENT ULTRA UPGRADE TO A VERY")
 
     def test_any_sword_is_just_sword(self) -> None:
         self.assertEqual(Client.pickup_message("Magical Sword", "Tetra", False), "SENT SWORD TO TETRA")
@@ -37,8 +37,8 @@ class PickupMessageTextTest(unittest.TestCase):
     def test_long_item_uses_its_short_form(self) -> None:
         self.assertEqual(Client.pickup_message("Fighter's Ring", "Gob-DWR", False), "SENT F-RING TO GOB-DWR")
 
-    def test_long_item_without_short_form_is_cut_at_a_word(self) -> None:
-        self.assertEqual(Client.pickup_message("Golden Feather Cape", "Gob-DWR", False), "SENT GOLDEN TO GOB-DWR")
+    def test_long_item_without_short_form_drops_a_middle_word(self) -> None:
+        self.assertEqual(Client.pickup_message("Golden Feather Cape", "Gob-DWR", False), "SENT GOLDEN CAPE TO GOB-DWR")
 
     def test_hud_text_keeps_only_hud_glyphs(self) -> None:
         self.assertEqual(Client.hud_message_bytes("GOT A!?,_.B"), Client.hud_message_bytes("GOT A     B"))
@@ -60,8 +60,42 @@ class PickupMessageTextTest(unittest.TestCase):
     def test_progressive_upgrade_is_not_doubled(self) -> None:
         self.assertNotIn("UPGRD$UPGRD", Client.short_item_name("Progressive Sword Upgrade") or "")
 
-    def test_item_too_long_for_a_word_cut_is_ap_item(self) -> None:
-        self.assertEqual(Client.pickup_message("Supercalifragilistic", "Tetra", False), "SENT AP ITEM TO TETRA")
+    def test_item_too_long_for_a_word_cut_is_squeezed_not_ap_item(self) -> None:
+        text = Client.pickup_message("Supercalifragilistic", "Tetra", False)
+        self.assertEqual(text, "SENT SUPERCALIFRAGI TO TETRA")
+        self.assertEqual(Client._fit_item("Boomerang", 7), "BOOMERA")
+        self.assertEqual(Client._fit_item("Boomerang", 2), "")
+
+    def test_long_player_name_gives_room_to_the_item(self) -> None:
+        # "GOT BOOMERANG FROM IRENELADXMA" would not fit; the name is cut before the case change instead
+        self.assertEqual(Client.received_message("Boomerang", "IreneLADXMaster"), "GOT BOOMERANG FROM IRENELADX")
+        self.assertEqual(Client.received_message("Nightmare Key (Tail Cave)", "IreneLADXMaster"),
+                         "GOT NMKEY TC FROM IRENELADX")
+        self.assertEqual(Client.pickup_message("Hookshot", "IreneLADXMaster", False), "SENT HOOKSHOT TO IRENELADXMA")
+
+    def test_keys_shorten_to_initials_and_keep_their_dungeon(self) -> None:
+        self.assertEqual(Client.key_form("Nightmare Key (Bottle Grotto)"), "NMKEY BG")
+        self.assertEqual(Client.key_form("Small Key (Tail Cave)"), "SKEY TC")
+        self.assertEqual(Client.key_form("Big Key"), "BKEY")
+        self.assertEqual(Client.key_form("Key"), "")
+        self.assertEqual(Client.key_form("Boomerang"), "")
+        self.assertEqual(Client.received_message("Small Key (Bottle Grotto)", "IreneLADXMaster"),
+                         "GOT SKEY BG FROM IRENELADXMA")
+
+    def test_area_prefix_becomes_initials(self) -> None:
+        self.assertEqual(Client.area_initials("Moonlight Mansion - Map"), "MM MAP")
+        self.assertEqual(Client.received_message("Moonlight Mansion - Map", "IreneLADXMaster"),
+                         "GOT MM MAP FROM IRENELADXMA")
+
+    def test_no_item_of_a_long_named_game_shows_ap_item(self) -> None:
+        names = ("Boomerang", "Toadstool", "Nightmare Key (Bottle Grotto)", "Moonlight Mansion - Mirror Shard",
+                 "Vitality Counter #9", "Invincibility Candy", "Guardian Acorn", "Steelsaber", "Objective 3")
+        for name in names:
+            for player in ("IreneLADXMaster", "SawneyZ2", "Jaylow7", "Chadbert"):
+                for text in (Client.received_message(name, player), Client.pickup_message(name, player, False)):
+                    with self.subTest(name=name, player=player, text=text):
+                        self.assertNotIn("AP ITEM", text)
+                        self.assertLessEqual(len(text), Client.HUD_MESSAGE_WIDTH)
 
     def test_dialog_fallback_keeps_ap_item_on_one_line(self) -> None:
         text = Client.item_dialog_text("Alpha Bravo Charlie Delta Echo Foxtrot Golf", "Gob", True)
@@ -339,6 +373,116 @@ class ErrorDisplayTest(unittest.TestCase):
             client.note_missing_slots("hint")
             client.note_missing_slots("item dialog")
         self.assertEqual(len(logs.records), 1)
+
+
+# Real item names from the room's data packages (LADX, Kirby & The Amazing Mirror, ZORA)
+LADX = ["Compass", "Key", "Tail Key", "Slime Key"] + [
+    f"{kind} ({dungeon})" for kind in ("Small Key", "Nightmare Key", "Compass", "Dungeon Map", "Stone Beak")
+    for dungeon in ("Tail Cave", "Bottle Grotto", "Key Cavern", "Angler's Tunnel", "Catfish's Maw", "Face Shrine",
+                    "Eagle's Tower", "Turtle Rock", "Color Dungeon")] + ["Max Powder Upgrade", "Max Bombs Upgrade"]
+KIRBY = [f"{area} - {kind}" for area in ("Moonlight Mansion", "Mustard Mountain", "Cabbage Cavern", "Carrot Castle",
+                                         "Candy Constellation", "Radish Ruins")
+         for kind in ("Area Key", "Map", "Mirror Shard")] + [f"Vitality Counter #{n}" for n in range(5, 10)] + [
+    f"Spray Paint #{n}" for n in range(10, 15)] + ["Invincibility Candy", "Life Down Trap", "Life Wipeout Trap"]
+ZORA = ["Wood Sword", "White Sword", "Magical Sword", "Key", "Magical Key"]
+PLAYERS = ["IreneLADXMaster", "IreneKirby", "IreneChrono", "Chadbert", "SawneyZ2", "Gob"]
+
+
+class RoomAwareFitTest(unittest.TestCase):
+    def setUp(self) -> None:
+        Client.learn_room({"Links Awakening DX Beta": LADX, "Kirby & The Amazing Mirror": KIRBY, "ZORA": ZORA,
+                           "DWR": ["Erdrick's Sword"]}, PLAYERS)
+
+    def tearDown(self) -> None:
+        Client.learn_room({}, [])
+
+    def test_no_two_items_of_a_game_read_the_same(self) -> None:
+        for names in (LADX, KIRBY, ZORA):
+            for player in PLAYERS:
+                for make in (lambda n: Client.received_message(n, player),
+                             lambda n: Client.pickup_message(n, player, False)):
+                    texts = [make(name) for name in names]
+                    with self.subTest(player=player, first=texts[0]):
+                        self.assertEqual(len(set(texts)), len(texts), sorted(t for t in texts if texts.count(t) > 1))
+                        self.assertTrue(all(len(t) <= Client.HUD_MESSAGE_WIDTH and "AP ITEM" not in t for t in texts))
+
+    def test_no_two_items_of_a_game_read_the_same_on_signs_or_dialogs(self) -> None:
+        for names in (LADX, KIRBY, ZORA):
+            for make in (lambda n: Client.other_player_sign(2, "IreneLADXMaster", n).split("$", 1)[1],
+                         lambda n: Client.item_dialog_text(n, "IreneLADXMaster", False).split("$", 1)[1]):
+                texts = [make(name) for name in names]
+                with self.subTest(first=texts[0]):
+                    self.assertEqual(len(set(texts)), len(texts), sorted(t for t in texts if texts.count(t) > 1))
+
+    def test_room_is_learned_from_the_clients_real_lookup(self) -> None:
+        from CommonClient import CommonContext
+        lookup = CommonContext.NameLookupDict(SimpleNamespace(), "item")
+        lookup.update_game("Kirby", {name: i for i, name in enumerate(KIRBY, 1)})
+        lookup.lookup_in_game(99999, "Kirby")  # an unknown id adds "Unknown item (ID: 99999)" to the lookup
+        ctx = SimpleNamespace(item_names=lookup, slot_info={0: SimpleNamespace(game="Archipelago"),
+                                                            2: SimpleNamespace(game="Kirby")},
+                              player_names={0: "Archipelago", 2: "IreneKirby"})
+        Client.learn_room_from(ctx)
+        self.assertEqual(set(Client.GAME_ITEMS), {"Kirby"})  # slot 0, the server, is not a game of the room
+        self.assertEqual(set(Client.GAME_ITEMS["Kirby"]), set(KIRBY))
+        self.assertEqual(Client.ROOM_PLAYERS, ["IreneKirby"])
+
+    def test_big_game_first_message_is_quick(self) -> None:
+        import time
+        names = [f"Thing {n} of Place {n % 37}" for n in range(2500)] + [f"Door Key ({n})" for n in range(40)]
+        Client.learn_room({"Big": names}, PLAYERS)
+        start = time.perf_counter()
+        Client.received_message(names[1234], "IreneLADXMaster")
+        Client.other_player_sign(2, "IreneLADXMaster", names[1234])
+        self.assertLess(time.perf_counter() - start, 3.0)
+
+    def test_dotted_word_does_not_hang_the_dialog_cut(self) -> None:
+        self.assertEqual(Client.short_item_name("Abcdefghijklmn. Xyz", 11), "ABCDEFGHIJ.$XYZ")
+        # Muse Dash: too many words for two lines, so None (the dialog says AP ITEM), but it returns
+        self.assertIsNone(Client.short_item_name("Change the Game feat. Iori Matsunaga", 11))
+
+    def test_name_with_nothing_showable(self) -> None:
+        self.assertEqual(Client.received_message("ポケモン", "Tetra"), "GOT AP ITEM FROM TETRA")
+        self.assertEqual(Client.pickup_message("ポケモン", "Tetra", True), "GOT YOUR AP ITEM")
+        self.assertEqual(Client.received_message("Hammer", "日本"), "GOT HAMMER FROM SOMEONE")
+
+    def test_hud_text_has_no_glyphs_the_hud_lacks(self) -> None:
+        self.assertEqual(Client.received_message("Apocal.Arm", "Gob_Zora"), "GOT APOCAL ARM FROM GOB ZORA")
+
+    def test_keys_never_keep_two_letters_before_key(self) -> None:
+        Client.learn_room({"SC2": ["Progressive Mission Key", "Progressive Master Key"]}, PLAYERS)
+        self.assertEqual(Client.key_form("Mission Key"), "MISKEY")
+
+    def test_keys_follow_one_rule_and_stay_apart(self) -> None:
+        self.assertEqual(Client.key_form("Nightmare Key (Turtle Rock)"), "NMKEY TR")
+        self.assertEqual(Client.key_form("Slime Key"), "SKEY")
+        self.assertEqual(Client.key_form("Radish Ruins - Area Key"), "AKEY RR")
+        # Moonlight Mansion and Mustard Mountain both give MM: two letters of each area word are kept
+        self.assertEqual(Client.key_form("Moonlight Mansion - Area Key"), "AKEY MOMA")
+
+    def test_players_with_one_prefix_are_not_cut_to_it(self) -> None:
+        self.assertNotIn("IRENE", Client.player_forms("IreneLADXMaster"))
+        self.assertIn("SAWNEYZ2", Client.player_forms("SawneyZ2"))
+
+    def test_progressive_is_kept_when_the_plain_item_exists(self) -> None:
+        Client.learn_room({"Chrono Trigger": ["Pendant", "Progressive Pendant", "Progressive Masamune"]}, PLAYERS)
+        self.assertEqual(Client.plain_item_name("Progressive Pendant"), "Progressive Pendant")
+        self.assertEqual(Client.plain_item_name("Progressive Masamune"), "Masamune")
+
+    def test_sword_only_collapses_in_a_one_sword_game(self) -> None:
+        self.assertEqual(Client.plain_item_name("White Sword"), "White Sword")
+        self.assertEqual(Client.plain_item_name("Erdrick's Sword"), "SWORD")
+
+    def test_signs_and_dialogs_no_longer_say_ap_item_or_keep_a_lone_dash(self) -> None:
+        for name in LADX + KIRBY:
+            with self.subTest(name=name):
+                self.assertNotIn("AP$ITEM", Client.other_player_sign(2, "IreneLADXMaster", name))
+        self.assertNotIn("-", Client.short_item_name("Moonlight Mansion - Mirror Shard", 11))
+        self.assertEqual(Client.short_item_name("Radish Ruins - Area Key", 11), "AKEY RR")
+
+    def test_squeeze_keeps_word_starts(self) -> None:
+        self.assertEqual(Client._squeeze("Invincibility Candy", 12), "INVINC CANDY")
+        self.assertEqual(Client._squeeze("Boomerang", 2), "")
 
 
 class ItemFitTest(unittest.TestCase):
