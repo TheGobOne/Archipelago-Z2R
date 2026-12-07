@@ -152,12 +152,24 @@ class TestItemSprite(unittest.TestCase):
         sprite = item_sprites.wide_item_sprite("Heart Container", {0x1800: HEART_HALF})
         self.assertEqual(sprite, HEART_HALF + HEART_HALF)
 
-    def test_wide_sprite_right_half_is_stored_mirrored(self) -> None:
-        # Fire: left tile, then a different, unflipped right tile; stored mirrored so the game's flip shows it as is
+    def test_every_two_tile_item_has_its_right_half_flipped(self) -> None:
+        # the game flips the right sprite of every wide item (Fairy and Fire were stored unflipped, Dash too)
+        for name, tiles in item_sprites.ITEM_TILES.items():
+            for tile in tiles:
+                if tile.x == 1:
+                    self.assertTrue(tile.flip, name)
+
+    def test_fire_fairy_and_dash_use_the_roms_tile_table(self) -> None:
+        # ItemTileTable in the ROM: Fairy $cb,$cd  Fire $cf,$d1  Dash $cf,$92 (tile $n is CHR 0x1A000 + $n * 16 - 0xC10)
+        tiles = item_sprites.ITEM_TILES
+        self.assertEqual([t.address for t in tiles["Fairy Spell"]], [0x1A0A0, 0x1A0C0])
+        self.assertEqual([t.address for t in tiles["Fire Spell"]], [0x1A0E0, 0x1A100])
+        self.assertEqual([t.address for t in tiles["Dash Spell"]], [0x1A0E0, 0x8920])
+
+    def test_wide_sprite_stores_a_flipped_right_tile_as_is(self) -> None:
         right = item_sprites.encode([[1, 2, 3, 0, 0, 0, 0, 0]] * 16)
         sprite = item_sprites.wide_item_sprite("Fire Spell", {0x1A0E0: CANDLE, 0x1A100: right})
-        self.assertEqual(sprite[:32], CANDLE)
-        self.assertEqual(item_sprites.decode(sprite[32:])[0], [0, 0, 0, 0, 0, 3, 2, 1])
+        self.assertEqual(sprite, CANDLE + right)
 
     def test_jump_sprite_is_arrow_left_and_boot_right(self) -> None:
         # Jump: arrow ($1A120) left, boot ($1A140) right and flipped, as the game draws them

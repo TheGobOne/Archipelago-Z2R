@@ -127,12 +127,13 @@ ITEM_TILES: dict[str, list[Tile]] = {
     # The game draws tiles $D3 (arrow) left, $D5 (boot) right and flipped; CHR.JumpTiles has them swapped
     "Jump Spell": [Tile(0x1A120), Tile(0x1A140, 1, True)],
     "Life Spell": [Tile(0x1A160), Tile(0x1A180, 1, True)],
-    "Fairy Spell": [Tile(0x86A0)],
-    "Fire Spell": [Tile(0x1A0E0), Tile(0x1A100, 1)],
+    # The game flips the right sprite of every two tile item: the ROM's ItemTileTable has $cb,$cd for Fairy and $cf,$d1 for Fire
+    "Fairy Spell": [Tile(0x1A0A0), Tile(0x1A0C0, 1, True)],
+    "Fire Spell": [Tile(0x1A0E0), Tile(0x1A100, 1, True)],
     "Reflect Spell": [Tile(0x1A1A0), Tile(0x1A1C0, 1, True)],
     "Spell Spell": [Tile(0x1A300), Tile(0x1A300, 1, True)],
     "Thunder Spell": [Tile(0x1A360), Tile(0x1A380, 1, True)],
-    "Dash Spell": [Tile(0x1A0E0), Tile(0x1A140, 1)],
+    "Dash Spell": [Tile(0x1A0E0), Tile(0x8920, 1, True)],  # ROM table $cf,$92: Fire's left half, then the boot tile
 }
 
 SOURCE_ADDRESSES = sorted({tile.address for tiles in ITEM_TILES.values() for tile in tiles})
