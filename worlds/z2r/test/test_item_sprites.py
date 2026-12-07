@@ -306,6 +306,29 @@ class TestItemSpriteCheck(unittest.TestCase):
     def test_one_up_without_the_roms_tiles_is_the_vanilla_doll(self) -> None:
         self.assertEqual(item_sprites.item_sprite("1-Up", {}), item_sprites.ONE_UP_TILES)
 
+    def test_wide_fixed_rom_draws_a_one_up_with_a_blank_right_half(self) -> None:
+        emulator = FakeEmulator(PALACE_ROOM, fixed=True)
+        run(Client.Z2RClient(), make_ctx({"PALACE1:item1": ("1-Up", 1)}), emulator)
+        self.assertEqual(emulator.right_tiles(), item_sprites.BLANK)
+
+    def test_rom_without_the_fixed_tile_draws_a_one_up_as_the_vanilla_doll_not_the_logo(self) -> None:
+        # the 1-up's tiles hold the logo there, so copying them would draw every 1-Up as the logo
+        emulator = FakeEmulator(PALACE_ROOM)
+        run(Client.Z2RClient(), make_ctx({"PALACE1:item1": ("1-Up", 1)}), emulator)
+        self.assertEqual(emulator.ap_tiles(0), item_sprites.ONE_UP_TILES)
+
+    def test_fixed_tile_rom_one_up_survives_a_client_restart(self) -> None:
+        emulator = FakeEmulator(PALACE_ROOM, fixed=True)
+        custom_doll = bytes(range(32))
+        for bank in range(13):
+            at = bank * item_sprites.BANK_SIZE + item_sprites.AP_TILE_OFFSET
+            emulator.chr[at:at + 32] = custom_doll
+        ctx = make_ctx({"PALACE1:item1": ("1-Up", 1)})
+        run(Client.Z2RClient(), ctx, emulator)
+        restarted = Client.Z2RClient()
+        run(restarted, ctx, emulator)
+        self.assertEqual(restarted.sprite_logo, item_sprites.AP_LOGO)
+
     def test_fixed_tile_rom_logo_comes_back(self) -> None:
         emulator = FakeEmulator(dict(PALACE_ROOM), fixed=True)
         client = Client.Z2RClient()

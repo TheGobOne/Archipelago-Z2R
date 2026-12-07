@@ -19,9 +19,9 @@ REFERENCE_BANK = 4
 TILE_BYTES = 32  # an 8x16 sprite: the top 8x8 tile, then the bottom one
 # Half of the Archipelago logo as the Z2R app draws it (ArchipelagoLogo.Logo), for when the ROM's copy was overwritten
 AP_LOGO = bytes.fromhex("0002007dfdffc6380307037dfcfec60054b4ab27570707032848535727070703")
-# The 1-up's own tiles from the vanilla ROM (bank 4, 0xA80). Z2R's seed ROM has the logo there, so a 1-Up can't be copied
+# The 1-up's own tiles from the vanilla ROM (CHR bank 4, 0xA80; ROM file offset 0x28A90). Z2R's seed ROM has the logo there, so a 1-Up can't be copied
 # from the ROM the way other items are.
-ONE_UP_TILES = bytes.fromhex("556086468659865d9a010d5b1b5a55308647866a865d9b0376c1037681037999")
+ONE_UP_TILES = bytes.fromhex("001c3e7f2255227f00001c225d2a1c227f7f7f3e3e0800363e1c007f00363600")
 # Newer Z2R builds draw the AP item 16 pixels wide: a second 8x16 sprite, tile $C7, holds the logo's right half. Its
 # tiles are at CHR 0x1A060, in the item sprite page that every room maps, so there is one copy. Older ROMs leave it blank.
 # The game draws that second sprite flipped horizontally, so its tiles are stored mirrored (ArchipelagoLogo.LogoRight).
