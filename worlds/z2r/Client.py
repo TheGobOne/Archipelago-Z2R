@@ -1,5 +1,7 @@
+import functools
 import logging
 import random
+import re
 import time
 import unicodedata
 from typing import NamedTuple, TYPE_CHECKING
@@ -221,15 +223,64 @@ def _shown(text: str) -> str:
     return " ".join(kept.split())
 
 
+# What the room holds, filled by learn_room: each game's item names and the slot names. Short forms that another
+# item of the same game (or another player) would also give are skipped, so a shortened name still says which it is.
+GAME_ITEMS: dict[str, list[str]] = {}
+ITEM_GAMES: dict[str, set[str]] = {}
+ROOM_PLAYERS: list[str] = []
+SWORD_GAMES = {"Z2R", "DWR"}  # games with one sword, where SWORD says which
+
+
+def learn_room(games: dict[str, list[str]], players: list[str]) -> None:
+    """Remember the room's item names by game and its player names (see GAME_ITEMS)."""
+    if games == GAME_ITEMS and players == ROOM_PLAYERS:
+        return
+    GAME_ITEMS.clear()
+    GAME_ITEMS.update(games)
+    ITEM_GAMES.clear()
+    for game, names in games.items():
+        for name in names:
+            # also under the name without "Progressive", which is how the HUD code looks it up
+            for key in (name, _unprogressive(name)):
+                ITEM_GAMES.setdefault(key, set()).add(game)
+    ROOM_PLAYERS[:] = players
+    for cached in (_whole_forms, _player_forms, key_form, plain_item_name, other_player_sign, short_item_name):
+        cached.cache_clear()
+
+
+def learn_room_from(ctx: "BizHawkClientContext") -> None:
+    """learn_room with the item names of every game in the room (from the data package) and every slot's name. Slot 0
+    (the server) is left out, and so are the "Unknown item (ID: n)" names a lookup of an unknown id adds."""
+    slots = [slot for slot in ctx.slot_info if slot]
+    games = {ctx.slot_info[slot].game for slot in slots}
+    learn_room({game: [name for name in ctx.item_names[game].values() if not name.startswith("Unknown item (ID:")]
+                for game in games},
+               [ctx.player_names[slot] for slot in slots if slot in ctx.player_names])
+
+
+def _unprogressive(item_name: str) -> str:
+    """"Progressive Bow" is just "Bow": the word adds nothing on a sign or in the HUD."""
+    return " ".join(word for word in item_name.split() if word.lower() != "progressive") or item_name
+
+
+def _peers(item_name: str) -> list[str]:
+    """The other items of the game(s) item_name belongs to; empty if the room is not known."""
+    return [name for game in ITEM_GAMES.get(item_name, ()) for name in GAME_ITEMS[game]
+            if item_name not in (name, _unprogressive(name))]
+
+
+@functools.lru_cache(maxsize=None)
 def plain_item_name(item_name: str) -> str:
     """Any item with the word SWORD in its name ("Magical Sword", "Erdrick's Sword") is just
-    SWORD; every other name is unchanged."""
+    SWORD, unless it comes from a game with several swords; every other name is unchanged."""
     words = "".join(c if c.isascii() and c.isalnum() else " " for c in _unaccented(item_name).upper().replace("'", "")).split()
-    if "SWORD" in words or "SWORDS" in words:
+    games = ITEM_GAMES.get(item_name)
+    if ("SWORD" in words or "SWORDS" in words) and (not games or games & SWORD_GAMES):
         return "SWORD"
-    # "Progressive Bow" is just "Bow": the word adds nothing on a sign or in the HUD
-    kept = [word for word in item_name.split() if word.lower() != "progressive"]
-    return " ".join(kept) if kept else item_name
+    plain = _unprogressive(item_name)
+    # keep "Progressive" when the game also has the plain item (Chrono Trigger's Pendant and Progressive Pendant)
+    same_game = any(plain in GAME_ITEMS[game] for game in ITEM_GAMES.get(item_name, ()))
+    return item_name if plain != item_name and same_game else plain
 
 
 def bracket_initials(item_name: str) -> str:
@@ -244,45 +295,236 @@ def bracket_initials(item_name: str) -> str:
 HUD_FILLER_WORDS = ("OF", "THE", "A")
 
 
-def _fit_item(item_name: str, room: int) -> str:
-    """The item name in at most `room` characters: the full name, else its sign short form (FIGHTER'S RING ->
-    F-RING), else the name without the filler words OF, THE and A, else that cut at the last whole word that fits
-    (never ending on a filler word). If even the first word is too long it is AP ITEM, or empty if that won't fit."""
-    item_name = plain_item_name(item_name)
+def area_initials(item_name: str) -> str:
+    """"Moonlight Mansion - Map" as "MM MAP": the part before " - " as initials. Empty if there is no " - "."""
+    if " - " not in item_name:
+        return ""
+    area, rest = item_name.split(" - ", 1)
+    initials = "".join(w[0] for w in _shown(area).split())
+    return f"{initials} {_shown(rest)}" if initials and _shown(rest) else ""
+
+
+KEY_PREFIXES = {"NIGHTMARE": "NM"}
+
+
+# letters kept per word: (before KEY, of the tag). Never 2 before KEY: MISSION KEY as MIKEY reads as a word
+KEY_LEVELS = ((1, 1), (1, 2), (1, 3), (3, 3))
+
+
+def _key_at(item_name: str, level: tuple[int, int]) -> str:
+    """key_form keeping `level` letters of each word: (1, 1) is "NMKEY TC", (1, 2) is "AKEY MOMA", (3, 3) is
+    "SMAKEY TAICAV". Empty if the name does not end in KEY or KEYS."""
+    if "(" in item_name:
+        base, tag = item_name.split("(", 1)[0], item_name.split("(", 1)[1].split(")")[0]
+    elif " - " in item_name:
+        tag, base = item_name.split(" - ", 1)
+    else:
+        base, tag = item_name, ""
+    words, tag_words = _shown(base).split(), _shown(tag).split()
+    if len(words) < 2 or words[-1] not in ("KEY", "KEYS"):
+        return ""
+    head, tail = level
+    prefix = "".join(KEY_PREFIXES.get(word, word[0]) if head == 1 else word[:head] for word in words[:-1])
+    tag = "".join(word[:tail] for word in tag_words)
+    return f"{prefix}{words[-1]} {tag}".strip()
+
+
+@functools.lru_cache(maxsize=None)
+def key_form(item_name: str) -> str:
+    """Any "<words> Key" as the words' initials joined to KEY, then its bracket or area as initials: "Nightmare Key
+    (Tail Cave)" -> "NMKEY TC", "Small Key" -> "SKEY" (NM for NIGHTMARE). If another key of the same game would read
+    the same, more letters of each tag word are kept, then of each word before KEY (KEY_LEVELS). Empty if the name
+    does not end in KEY or every level reads as another key."""
+    if not _key_at(item_name, (1, 1)):
+        return ""  # not a key: skip the scan of the game's other items
+    # peers as the HUD writes them: "Progressive Master Key" is MASTER KEY, not PMKEY
+    peers = [peer for peer in map(_unprogressive, _peers(item_name)) if _key_at(peer, (1, 1))]
+    for level in KEY_LEVELS:
+        form = _key_at(item_name, level)
+        if form and all(_key_at(peer, level) != form for peer in peers):
+            return form
+    return ""
+
+
+def _lean(item_name: str) -> str:
+    """The item as the game can show it, without filler words or a lone "-", and with its bracket as initials."""
     shown = _shown(bracket_initials(item_name) or item_name)
-    lean = " ".join(word for word in shown.split() if word not in HUD_FILLER_WORDS) or shown
-    for candidate in (item_name, SIGN_SHORT_FORMS.get(item_name.upper(), ""), bracket_initials(item_name), lean):
-        candidate = _shown(candidate)
-        if candidate and len(candidate) <= room:
-            return candidate
-    head = lean[:room + 1]
-    if " " in head:  # cut at the last whole word that fits
-        cut = head.rsplit(" ", 1)[0].split()
-        while cut and cut[-1] in HUD_FILLER_WORDS:
-            cut.pop()
-        if cut:
-            return " ".join(cut)
-    return "AP ITEM" if room >= len("AP ITEM") else ""  # a fragment would only confuse
+    return " ".join(word for word in shown.split() if word not in HUD_FILLER_WORDS and word != "-") or shown
+
+
+@functools.lru_cache(maxsize=None)
+def _whole_forms(item_name: str) -> tuple[str, ...]:
+    """Every way to write the item that keeps all of its meaning or drops only a bracket or middle word, best first.
+    One- and two-letter short forms (PB, MC) come late: they read as a code. A key is only ever shortened to its
+    key_form, so every key of every game reads the same way."""
+    lean = _lean(item_name)
+    if key := key_form(item_name):
+        return tuple(dict.fromkeys(form for form in map(_shown, (item_name, bracket_initials(item_name), lean, key))
+                                   if form))
+    words = lean.split()
+    swapped = " ".join(WORD_SWAPS.get(word, word) for word in words)
+    head_tail = f"{words[0]} {words[-1]}" if len(words) >= 3 else ""  # "SPRAY 10", "VITALITY 5"
+    base = _shown(item_name[:item_name.index("(")]) if "(" in item_name else ""
+    short = SIGN_SHORT_FORMS.get(item_name.upper(), "")
+    forms = [item_name, short if len(short) > 2 else "", bracket_initials(item_name), key_form(item_name), lean,
+             area_initials(item_name), swapped, head_tail, short if len(short) <= 2 else "", base]
+    return tuple(dict.fromkeys(form for form in map(_shown, forms) if form))
+
+
+def _unambiguous(text: str, item_name: str, room: int) -> bool:
+    """False if text is also how another item of the same game is written (a whole form or cut at a word), unless
+    text is item_name's own full name."""
+    if text == _shown(item_name):
+        return True
+    for peer in _peers(item_name):
+        peer = plain_item_name(peer)
+        if text in _whole_forms(peer) or text == _cut_at_word(peer, room) or text in _squeezes(peer, room):
+            return False
+    return True
+
+
+def _fit_whole(item_name: str, room: int, strict: bool = False, shortest: int = 1) -> str:
+    """The first of _whole_forms of at least `shortest` characters that fits `room` (and, if strict, no other item
+    reads the same), or empty."""
+    return next((form for form in _whole_forms(item_name) if shortest <= len(form) <= room
+                 and (not strict or _unambiguous(form, item_name, room))), "")
+
+
+def _cut_at_word(item_name: str, room: int) -> str:
+    """The lean name cut at the last whole word that fits (never ending on a filler word), or empty."""
+    head = _lean(item_name)[:room + 1]
+    if " " not in head:
+        return ""
+    cut = head.rsplit(" ", 1)[0].split()
+    while cut and cut[-1] in HUD_FILLER_WORDS:
+        cut.pop()
+    return " ".join(cut)
+
+
+def _squeeze(item_name: str, room: int, area: bool = True) -> str:
+    """The last resort: the name (with its area as initials, if `area`) in `room` characters whatever it takes. The
+    longest word loses its last letter, one at a time, down to 3 (INVINCIBILITY CANDY -> INVINC CANDY), then the last
+    words are dropped. Empty if room < 3."""
+    if room < 3:
+        return ""
+    words = [WORD_SWAPS.get(word, word) for word in _lean(area and area_initials(item_name) or item_name).split()]
+    while len(" ".join(words)) > room:
+        i = max(range(len(words)), key=lambda k: len(words[k]))
+        if len(words[i]) > 3:
+            words[i] = words[i][:-1]
+        elif len(words) > 1:
+            words.pop()
+        else:
+            break
+    return " ".join(words)[:room]
+
+
+def _squeezes(item_name: str, room: int) -> list[str]:
+    """_squeeze with the area as initials ("MM MIRR SHAR"), then of the full name, for when initials are shared, then
+    the words before the last one squeezed and the last one kept whole ("STA X12"), which often tells items apart."""
+    words = _lean(item_name).split()
+    keep_last = ""
+    if len(words) >= 2 and (head := _squeeze(" ".join(words[:-1]), room - len(words[-1]) - 1, area=False)):
+        keep_last = f"{head} {words[-1]}"
+    texts = (_squeeze(item_name, room), _squeeze(item_name, room, area=False), keep_last)
+    return [text for text in dict.fromkeys(texts) if text]
+
+
+def _strict_squeeze(item_name: str, room: int) -> str:
+    """The first of _squeezes no other item of the game reads as, or empty."""
+    return next((text for text in _squeezes(item_name, room) if _unambiguous(text, item_name, room)), "")
+
+
+def _fit_item(item_name: str, room: int) -> str:
+    """The item name in at most `room` characters, in the order _fit_with_player uses: a whole form of 3 or more
+    characters no other item of its game reads as, a 2-word cut, a squeeze, a one- or two-letter code (PB), then
+    anything that fits."""
+    item_name = plain_item_name(item_name)
+    cut = _cut_at_word(item_name, room)
+    return (_fit_whole(item_name, room, strict=True, shortest=3)
+            or (cut if " " in cut and _unambiguous(cut, item_name, room) else "")
+            or _strict_squeeze(item_name, room) or _fit_whole(item_name, room, strict=True)
+            or _fit_whole(item_name, room) or cut or _squeeze(item_name, room)
+            or ("AP ITEM" if room >= len("AP ITEM") else ""))  # nothing in the name shows ("ポケモン")
+
+
+def _raw_player_forms(player: str) -> list[str]:
+    """short_player_name, then it cut before a case change or a number (digits stay with the word before them), then
+    cut to 8 and 6 characters; no trailing "_" or "-", none under 4 characters, longest first."""
+    full = short_player_name(player)
+    if not full:
+        return ["SOMEONE"]  # nothing in the name shows: never cut the stand-in to SOMEON
+    shown = "".join(c for c in player if c.isascii() and (c.isalnum() or c in ".,!?-_ ")).strip()[:SIGN_LINE_LENGTH]
+    tokens = re.findall(r"[A-Z]+(?![a-z])\d*|[A-Z]?[a-z]+\d*|\d+", shown)
+    forms = [full] + ["".join(tokens[:n]).upper() for n in range(len(tokens) - 1, 0, -1)]
+    forms += [full[:8], full[:6]]
+    forms = {form.rstrip("_-. ") for form in forms}
+    return sorted((form for form in forms if 4 <= len(form) <= len(full)), key=lambda form: (-len(form), form))
+
+
+@functools.lru_cache(maxsize=None)
+def _player_forms(player: str) -> tuple[str, ...]:
+    full = short_player_name(player) or "SOMEONE"
+    taken = {form for other in ROOM_PLAYERS if other != player for form in _raw_player_forms(other)}
+    return tuple(form for form in _raw_player_forms(player) if form == full or form not in taken)
+
+
+def player_forms(player: str) -> list[str]:
+    """A player name, then shorter forms of it, longest first (see _raw_player_forms). A form another player of the
+    room also shortens to is dropped, so the HUD never mixes up two players."""
+    return list(_player_forms(player))
+
+
+def _fit_with_player(item_name: str, player: str, room: int) -> tuple[str, str]:
+    """The item and player name that fit `room` characters together. The item keeps all its meaning if it can, by
+    shortening the player name (never below 4 characters); else the whole player name and the item cut at a word;
+    else a 6 character player name and the item squeezed. Forms another item of the game reads as are tried last."""
+    item_name = plain_item_name(item_name)
+    forms = player_forms(player)
+    full = short_player_name(player) or "SOMEONE"
+    short = next((form for form in forms if len(form) <= 6), full)
+    # strict: no form another item of the game reads as, a cut keeps 2 words, and a one- or two-letter code (PB) is
+    # the last choice; then anything that fits
+    for form in forms or [full]:
+        if item := _fit_whole(item_name, room - len(form), strict=True, shortest=3):
+            return item, form
+    cut = _cut_at_word(item_name, room - len(full))
+    if " " in cut and _unambiguous(cut, item_name, room - len(full)):
+        return cut, full
+    if squeezed := _strict_squeeze(item_name, room - len(short)):
+        return squeezed, short
+    for form in forms or [full]:
+        if item := _fit_whole(item_name, room - len(form), strict=True) or _fit_whole(item_name, room - len(form)):
+            return item, form
+    if cut:
+        return cut, full
+    if squeezed := _squeeze(item_name, room - len(short)):
+        return squeezed, short
+    return "AP ITEM", short  # nothing in the name shows ("ポケモン")
 
 
 def pickup_message(item_name: str, player_name: str, own: bool) -> str:
-    """"GOT <item>" for an item of this slot, else "SENT <item> TO <player>", with the player cut at 11 characters
-    and the item shortened so the whole message fits HUD_MESSAGE_WIDTH."""
+    """"GOT YOUR <item>" for an item of this slot, else "SENT <item> TO <player>", with the player cut at 11 characters
+    and the item and player shortened so the whole message fits HUD_MESSAGE_WIDTH."""
     if own:
-        return f"GOT YOUR {_fit_item(item_name, HUD_MESSAGE_WIDTH - len('GOT YOUR '))}"
-    player = short_player_name(player_name) or "SOMEONE"
-    room = HUD_MESSAGE_WIDTH - len("SENT  TO ") - len(player)
-    return f"SENT {_fit_item(item_name, room)} TO {player}"
+        return _hud(f"GOT YOUR {_fit_item(item_name, HUD_MESSAGE_WIDTH - len('GOT YOUR '))}")
+    item, player = _fit_with_player(item_name, player_name, HUD_MESSAGE_WIDTH - len("SENT  TO "))
+    return _hud(f"SENT {item} TO {player}")
+
+
+def _hud(text: str) -> str:
+    """text with the characters the HUD font lacks (. , ! ? _) as single spaces, so what the HUD shows is what the
+    text says: APOCAL.ARM is APOCAL ARM, GOB_ZORA is GOB ZORA."""
+    return " ".join("".join(c if c in HUD_CHARACTERS else " " for c in text).split())
 
 
 def received_message(item_name: str, player_name: str) -> str:
     """"GOT <item> FROM <player>" for an item of this slot that another player sent, fitted to HUD_MESSAGE_WIDTH.
     An empty player name means the server gave it (a starting item): "STARTED WITH <item>"."""
     if not player_name:
-        return f"STARTED WITH {_fit_item(item_name, HUD_MESSAGE_WIDTH - len('STARTED WITH '))}"
-    player = short_player_name(player_name) or "SOMEONE"
-    room = HUD_MESSAGE_WIDTH - len("GOT  FROM ") - len(player)
-    return f"GOT {_fit_item(item_name, room)} FROM {player}"
+        return _hud(f"STARTED WITH {_fit_item(item_name, HUD_MESSAGE_WIDTH - len('STARTED WITH '))}")
+    item, player = _fit_with_player(item_name, player_name, HUD_MESSAGE_WIDTH - len("GOT  FROM "))
+    return _hud(f"GOT {item} FROM {player}")
 
 
 # Item dialogs: the Z2R app reserves ITEM_TEXT_SIZE bytes for the dialog a town location shows when it gives its item,
@@ -324,23 +566,29 @@ def short_player_name(name: str) -> str | None:
     return shown[:SIGN_LINE_LENGTH].rstrip() or None
 
 
+@functools.lru_cache(maxsize=None)  # signs are rebuilt every SIGN_RECHECK_SECONDS; cleared by learn_room
 def other_player_sign(player: int, player_name: str, item_name: str) -> str:
     """Another player's item: "<player>$<item>", the name cut off at 11 characters ("P<number>" if nothing in it
-    shows). The item is its full name if it fits beside the name, else its short form (SIGN_SHORT_FORMS), else a
-    narrower short name, else "AP$ITEM"."""
-    name = short_player_name(player_name) or f"P{player}"
-    room = SIGN_MAX_CHARS - 1 - len(name)
-
-    def fits(text: str | None) -> bool:
-        return bool(text) and len(text) <= room and all(len(line) <= SIGN_LINE_LENGTH for line in text.split("$"))
-
-    candidates = [short_item_name(item_name, SIGN_LINE_LENGTH), SIGN_SHORT_FORMS.get(item_name.upper())]
-    candidates += [short_item_name(item_name, width) for width in range(SIGN_LINE_LENGTH - 1, 5, -1)]
-    candidates.append(SIGN_TINY_FORMS.get(item_name.upper()))
-    if "(" in item_name:  # "SMALL KEY MM", else just "SMALL KEY"
-        candidates += [bracket_initials(item_name), _shown(item_name[:item_name.index("(")])]
-    item = next((text for text in candidates if fits(text)), OTHER_ITEM_SIGN)
-    return f"{name}${item}"
+    shows). The item is its full name if it fits beside the name, else its short form (SIGN_SHORT_FORMS), else its
+    tiny form (SIGN_TINY_FORMS), else its bracket as initials, else the HUD's shortening to one line; "AP$ITEM" only
+    if not even 3 characters fit. As in
+    the HUD, the player name is shortened (player_forms) before the item would read as another item of its game."""
+    full = short_player_name(player_name)
+    names = (player_forms(player_name) or [full]) if full else [f"P{player}"]
+    plain = plain_item_name(item_name)
+    for strict in (True, False):
+        for name in names:
+            room = SIGN_MAX_CHARS - 1 - len(name)
+            candidates = [short_item_name(item_name, SIGN_LINE_LENGTH), SIGN_SHORT_FORMS.get(item_name.upper()),
+                          SIGN_TINY_FORMS.get(item_name.upper()), bracket_initials(item_name),
+                          _fit_item(item_name, min(room, SIGN_LINE_LENGTH))]
+            for text in candidates:
+                # strict: no text another item of the game reads as, and no one- or two-letter code (PB): a shorter
+                # player name comes first
+                if (text and len(text) <= room and all(len(line) <= SIGN_LINE_LENGTH for line in text.split("$"))
+                        and (not strict or len(text) > 2 and _unambiguous(_shown(text.replace("$", " ")), plain, room))):
+                    return f"{name}${text}"
+    return f"{names[0]}${OTHER_ITEM_SIGN}"
 
 
 # One-line forms of two-line item names, used when the full form would cut the player's name
@@ -456,6 +704,7 @@ def hint_sentence(place: str, item_name: str, owner: str | None) -> str:
     return "AP ITEM"
 
 
+@functools.lru_cache(maxsize=None)
 def short_item_name(name: str, width: int | None = None) -> str | None:
     """An item name as at most two lines of HINT_LINE_LENGTH characters ($ between them), or None if it can't be
     made to fit and stay readable. Tries, in order: the full name; without filler words; with common words swapped
@@ -464,7 +713,7 @@ def short_item_name(name: str, width: int | None = None) -> str | None:
     # keep only what the game can show: A-Z, 0-9 and a few symbols; anything else splits words
     cleaned = "".join(c if (c.isascii() and c.isalnum()) or c in ".,!?-" else " "
                       for c in name.upper().replace("'", ""))
-    words = cleaned.split()
+    words = [word for word in cleaned.split() if word != "-"]
     if not words:
         return None
 
@@ -479,6 +728,14 @@ def short_item_name(name: str, width: int | None = None) -> str | None:
     for attempt in attempts:
         if result := done(attempt):
             return result
+    # a key as its key_form (AKEY MOMA); "Moonlight Mansion - Mirror Shard" with the area as initials (MM MIRROR$SHARD)
+    # unless another item of the game has the same initials; both before any word is cut short
+    area = area_initials(name)
+    if area and any(area_initials(peer) == area for peer in _peers(name)):
+        area = ""
+    for form in (bracket_initials(name), key_form(name), area):
+        if form and (result := done(form.split())):
+            return result
 
     # "Compass (Palace of Darkness)": the item with the part in brackets as initials (COMPASS POD), then without it
     # This is likely to fail in a more general set of strings across AP
@@ -491,13 +748,17 @@ def short_item_name(name: str, width: int | None = None) -> str | None:
         if base:
             return base
 
-    # cut the longest word by one letter at a time, keeping at least 3 letters of each
-    words = attempts[-1][:]
+    # cut the longest word by one letter at a time, keeping at least 3 letters of each, with a "." to show it was cut
+    # (INVINCIBI.$CANDY, never INVINCIBILI$CANDY, which reads as a whole word)
+    words, cut = attempts[-1][:], set()
     while True:
         longest = max(range(len(words)), key=lambda i: len(words[i]))
-        if len(words[longest]) <= 3:
+        # the letters left: a word cut before has its "." added by the cut; a whole word keeps its own (FEAT.)
+        stem = words[longest][:-1] if longest in cut else words[longest]
+        if len(stem) <= 3:
             return None
-        words[longest] = words[longest][:-1]
+        words[longest] = stem[:-1] + "."
+        cut.add(longest)
         if result := done(words):
             return result
 
@@ -663,6 +924,7 @@ class Z2RClient(BizHawkClient):
         # packet replaces it. Only Z2R slot data has "locations", so wait for it instead of crashing the watcher.
         if ctx.slot_data is None or "locations" not in ctx.slot_data:
             return
+        learn_room_from(ctx)
 
         # The signature holds the first 32 characters of the seed, with non-ASCII characters replaced by "?"
         expected_seed = "".join(c if " " <= c <= "~" else "?" for c in ctx.slot_data.get("rom_seed", ""))[:32]
@@ -1020,7 +1282,8 @@ class Z2RClient(BizHawkClient):
         ctx.set_notify(key)
         if key not in ctx.stored_data:
             return  # wait for the server's count
-        total = len(ctx.items_received)
+        items = ctx.items_received[:]  # one snapshot, as in received_items_check
+        total = len(items)
         start = max(ctx.stored_data[key] or 0, self.hud_queued)
         if total <= start:
             return
@@ -1028,7 +1291,7 @@ class Z2RClient(BizHawkClient):
         # (seen count once this one shows, item, sender); own finds have pickup text, so they get no message
         new = [(index + 1, ctx.item_names.lookup_in_slot(item.item, ctx.slot),
                 ctx.player_names.get(item.player, "") if item.player else "")
-               for index, item in enumerate(ctx.items_received[start:], start) if item.player != ctx.slot]
+               for index, item in enumerate(items[start:], start) if item.player != ctx.slot]
         # the server ("Archipelago", player 0) gives starting items: they have no sender
         if not new:
             await self.save_hud_seen(ctx, total)  # nothing to show
@@ -1051,8 +1314,11 @@ class Z2RClient(BizHawkClient):
         """Make the game's inventory match everything received. Every write is absolute, so it is safe to repeat
         after a reconnect or a save reload."""
         await self.announce_received(ctx)
+        # A snapshot: items that arrive during the awaits below wait for the next check, so every name used here
+        # has its address read (a Hammer arriving mid-check was a KeyError on its address)
+        items = list(ctx.items_received)
         received: dict[str, int] = {}
-        for network_item in ctx.items_received:
+        for network_item in items:
             name = ctx.item_names.lookup_in_game(network_item.item, ctx.game)
             received[name] = received.get(name, 0) + 1
 
@@ -1088,7 +1354,7 @@ class Z2RClient(BizHawkClient):
         guards = self.guards
         if self.item_times:
             # Flag the items this check adds, so the ROM times them. Starting items (player 0) are not pickups.
-            found = {ctx.item_names.lookup_in_game(item.item, ctx.game) for item in ctx.items_received if item.player}
+            found = {ctx.item_names.lookup_in_game(item.item, ctx.game) for item in items if item.player}
             for bit, name in enumerate(TIMED_ITEMS):
                 address = ITEM_TABLE[name].address
                 if name in found and not current[address] and desired[address]:
@@ -1107,14 +1373,14 @@ class Z2RClient(BizHawkClient):
         # Your own item already played the game's fanfare when you picked it up, and starting items (player 0)
         # are not pickups, so only items other players sent play it here. Items count as seen even when nothing
         # had to be written, so held starting items do not make a later own pickup look like it came from others.
-        fresh = ctx.items_received[self.fanfare_seen:]
+        fresh = items[self.fanfare_seen:]
         from_others = any(item.player not in (ctx.slot, 0) for item in fresh)
         if not writes:
-            self.fanfare_seen = len(ctx.items_received)
+            self.fanfare_seen = len(items)
             return
         if not await bizhawk.guarded_write(ctx.bizhawk_ctx, writes, guards):
             return
-        self.fanfare_seen = len(ctx.items_received)
+        self.fanfare_seen = len(items)
         # A new item plays the game's own item-get fanfare, as a pickup would. The basement bit alone is not an item.
         # Consumables (keys, 1-ups, jars, P-bags) are given in consumable_check and stay silent. Only request the
         # fanfare when no other sound request is pending, so the game's own request that frame is not lost.

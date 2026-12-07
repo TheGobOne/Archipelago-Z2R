@@ -101,6 +101,33 @@ class TestContainers(unittest.TestCase):
         written = {address: value for address, value, _ in fake.writes}
         self.assertEqual(written[Client.MUSIC_REQUEST_ADDRESS], [Client.ITEM_GET_FANFARE])
 
+    def test_item_arriving_during_the_read_waits_for_the_next_check(self) -> None:
+        # Chadbert's KeyError 1931: Hammer arrived while the RAM read was awaited, and the timed-item check looked
+        # up its address, which had not been read
+        fake = FakeRam({0x0783: 4, 0x0784: 4})
+        items = [SimpleNamespace(item=ITEM_NAME_TO_ID["Glove"], player=2)]
+        names = {ITEM_NAME_TO_ID[name]: name for name in ("Glove", "Hammer")}
+        ctx = SimpleNamespace(
+            bizhawk_ctx=None, game="Z2R", team=0, slot=1, stored_data={}, set_notify=lambda *keys: None,
+            items_received=items, item_names=SimpleNamespace(lookup_in_game=lambda item, game: names[item]),
+            slot_data={"start_magic_containers": 4, "start_heart_containers": 4,
+                       "new_kasuto_basement_requirement": 8})
+
+        async def read_while_hammer_arrives(_ctx, reads):
+            if len(items) == 1:
+                items.append(SimpleNamespace(item=ITEM_NAME_TO_ID["Hammer"], player=2))
+            return await fake.read(_ctx, reads)
+
+        client = Client.Z2RClient()
+        client.guards = []
+        client.item_times = True
+        with mock.patch.object(Client.bizhawk, "read", read_while_hammer_arrives), \
+                mock.patch.object(Client.bizhawk, "guarded_write", fake.guarded_write):
+            asyncio.run(client.received_items_check(ctx, b""))
+            self.assertNotIn(0x078B, {address for address, _, _ in fake.writes})
+            asyncio.run(client.received_items_check(ctx, b""))
+        self.assertIn(0x078B, {address for address, _, _ in fake.writes})
+
     def test_own_item_plays_no_fanfare(self) -> None:
         # you picked it up yourself, so the game already played its fanfare
         fake = self.run_check(["Heart Container"], {0x0784: 4, 0x0783: 4}, sender=1)
@@ -404,9 +431,14 @@ class TestHelpfulHints(unittest.TestCase):
 
 class TestOtherPlayerSigns(unittest.TestCase):
     def test_short_form_keeps_the_full_name(self) -> None:
-        self.assertEqual(Client.other_player_sign(3, "Gob-ZORA", "Magic Container"), "GOB-ZORA$MC")
+        # a one- or two-letter code (MC, PB) only when nothing longer fits
+        self.assertEqual(Client.other_player_sign(3, "Gob-ZORA", "Magic Container"), "GOB-ZORA$MAGIC CONT")
         self.assertEqual(Client.other_player_sign(3, "Gob-ZORA", "Boomerang Upgrade"), "GOB-ZORA$BOOMER UP")
-        self.assertEqual(Client.other_player_sign(2, "Gob-DWR", "Power Bracelet"), "GOB-DWR$PB")
+        self.assertEqual(Client.other_player_sign(2, "Gob-DWR", "Power Bracelet"), "GOB-DWR$POWER BRACE")
+        self.assertEqual(Client.other_player_sign(2, "IreneLADXMaster", "Power Bracelet"), "IRENELADXMA$POW BRAC")
+
+    def test_cut_words_in_a_dialog_end_in_a_dot(self) -> None:
+        self.assertEqual(Client.short_item_name("Invincibility Candy", 11), "INVINCIBIL.$CANDY")
 
     def test_zora_level_items_use_their_short_form(self) -> None:
         self.assertEqual(Client.other_player_sign(2, "Gob-ZORA", "Level 3 Triforce"), "GOB-ZORA$TRIFORCE 3")
