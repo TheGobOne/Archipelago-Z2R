@@ -292,6 +292,20 @@ class TestItemSpriteCheck(unittest.TestCase):
         self.assertEqual(emulator.ap_tiles(0), item_sprites.ONE_UP_TILES)
         self.assertEqual(emulator.ap_tiles(12), item_sprites.ONE_UP_TILES)
 
+    def test_fixed_tile_rom_draws_a_one_up_as_the_roms_own_doll(self) -> None:
+        # A custom player sprite replaces the doll; a standing 1-Up must look like the ROM's doll, not vanilla Link's
+        emulator = FakeEmulator(PALACE_ROOM, fixed=True)
+        custom_doll = bytes(range(32))
+        for bank in range(13):
+            at = bank * item_sprites.BANK_SIZE + item_sprites.AP_TILE_OFFSET
+            emulator.chr[at:at + 32] = custom_doll
+        run(Client.Z2RClient(), make_ctx({"PALACE1:item1": ("1-Up", 1)}), emulator)
+        at = item_sprites.FIXED_LEFT_ADDRESS
+        self.assertEqual(bytes(emulator.chr[at:at + 32]), custom_doll)
+
+    def test_one_up_without_the_roms_tiles_is_the_vanilla_doll(self) -> None:
+        self.assertEqual(item_sprites.item_sprite("1-Up", {}), item_sprites.ONE_UP_TILES)
+
     def test_fixed_tile_rom_logo_comes_back(self) -> None:
         emulator = FakeEmulator(dict(PALACE_ROOM), fixed=True)
         client = Client.Z2RClient()

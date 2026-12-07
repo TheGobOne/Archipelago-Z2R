@@ -31,6 +31,9 @@ BLANK = bytes(TILE_BYTES)
 # Newest Z2R builds draw the AP item as tiles $FD (left) and $C7 (right) and leave the 1-up's tiles alone. The left half
 # is at CHR 0x1A3C0 (tiles $FC/$FD of the item sprite page), blank in older ROMs.
 FIXED_LEFT_ADDRESS = 0x1A3C0
+# Where the 1-up's own tiles sit in the ROM's CHR. On a ROM with the fixed tile they are the 1-up's (a custom player
+# sprite's own doll included), so a 1-Up is drawn from there; older ROMs have the logo there, so ONE_UP_TILES is used.
+ONE_UP_ADDRESS = REFERENCE_BANK * BANK_SIZE + AP_TILE_OFFSET
 
 # Palettes. Items $10 and up take their sprite palette from ItemPaletteTable (FullItemShuffle.s in the app), which
 # the code at $F120 in bank 7 reads with "lda ItemPaletteTable - $10,x". The AP item is item $26 there, with palette 3
@@ -163,7 +166,7 @@ def item_sprite(name: str, sources: dict[int, bytes]) -> bytes | None:
     """The AP tiles drawn as this Z2R item, from the ROM's own tiles (so custom item sprites carry over), or None if it
     isn't a Z2R item with a sprite. A 16 pixel wide item is squeezed to 8, keeping a drawn pixel of each pair."""
     if name == "1-Up":
-        return ONE_UP_TILES
+        return sources.get(ONE_UP_ADDRESS, ONE_UP_TILES)
     tiles = ITEM_TILES.get(name)
     if not tiles or any(tile.address not in sources for tile in tiles):
         return None
@@ -193,7 +196,7 @@ def wide_item_sprite(name: str, sources: dict[int, bytes]) -> bytes | None:
     ones (RIGHT_TILE_ADDRESS), 64 bytes. The game flips the right sprite, so its tiles are stored mirrored. An 8 pixel
     item gets a blank right half, as the game draws it. None if it isn't a Z2R item with a sprite."""
     if name == "1-Up":
-        return ONE_UP_TILES + BLANK
+        return sources.get(ONE_UP_ADDRESS, ONE_UP_TILES) + BLANK
     tiles = ITEM_TILES.get(name)
     if not tiles or any(tile.address not in sources for tile in tiles):
         return None

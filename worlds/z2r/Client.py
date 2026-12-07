@@ -1188,6 +1188,8 @@ class Z2RClient(BizHawkClient):
         if self.sprite_fixed:
             reference = fixed
             self.sprite_banks = []
+            # the 1-up's tiles are untouched here, so a 1-Up is drawn as this ROM's own doll (custom sprites too)
+            self.sprite_sources[item_sprites.ONE_UP_ADDRESS] = ap_tiles[item_sprites.REFERENCE_BANK]
         else:
             reference = ap_tiles[item_sprites.REFERENCE_BANK]
             self.sprite_banks = [bank for bank, tiles in zip(banks, ap_tiles) if tiles == reference]
