@@ -435,11 +435,16 @@ def _strict_squeeze(item_name: str, room: int) -> str:
     return next((text for text in _squeezes(item_name, room) if _unambiguous(text, item_name, room)), "")
 
 
+def _unspelled(item_name: str, room: int) -> str:
+    """The item name without its " Spell" suffix ("Jump Spell" is "Jump") if the full name is longer than `room`."""
+    return re.sub(r" Spell$", "", item_name) if len(item_name) > room else item_name
+
+
 def _fit_item(item_name: str, room: int) -> str:
     """The item name in at most `room` characters, in the order _fit_with_player uses: a whole form of 3 or more
     characters no other item of its game reads as, a 2-word cut, a squeeze, a one- or two-letter code (PB), then
     anything that fits."""
-    item_name = plain_item_name(item_name)
+    item_name = _unspelled(plain_item_name(item_name), room)
     cut = _cut_at_word(item_name, room)
     return (_fit_whole(item_name, room, strict=True, shortest=3)
             or (cut if " " in cut and _unambiguous(cut, item_name, room) else "")
@@ -479,7 +484,7 @@ def _fit_with_player(item_name: str, player: str, room: int) -> tuple[str, str]:
     """The item and player name that fit `room` characters together. The item keeps all its meaning if it can, by
     shortening the player name (never below 4 characters); else the whole player name and the item cut at a word;
     else a 6 character player name and the item squeezed. Forms another item of the game reads as are tried last."""
-    item_name = plain_item_name(item_name)
+    item_name = _unspelled(plain_item_name(item_name), room)
     forms = player_forms(player)
     full = short_player_name(player) or "SOMEONE"
     short = next((form for form in forms if len(form) <= 6), full)
