@@ -19,9 +19,6 @@ REFERENCE_BANK = 4
 TILE_BYTES = 32  # an 8x16 sprite: the top 8x8 tile, then the bottom one
 # Half of the Archipelago logo as the Z2R app draws it (ArchipelagoLogo.Logo), for when the ROM's copy was overwritten
 AP_LOGO = bytes.fromhex("0002007dfdffc6380307037dfcfec60054b4ab27570707032848535727070703")
-# The 1-up's own tiles from the vanilla ROM (CHR bank 4, 0xA80; ROM file offset 0x28A90). Z2R's seed ROM has the logo there, so a 1-Up can't be copied
-# from the ROM the way other items are.
-ONE_UP_TILES = bytes.fromhex("001c3e7f2255227f00001c225d2a1c227f7f7f3e3e0800363e1c007f00363600")
 # Newer Z2R builds draw the AP item 16 pixels wide: a second 8x16 sprite, tile $C7, holds the logo's right half. Its
 # tiles are at CHR 0x1A060, in the item sprite page that every room maps, so there is one copy. Older ROMs leave it blank.
 # The game draws that second sprite flipped horizontally, so its tiles are stored mirrored (ArchipelagoLogo.LogoRight).
@@ -32,7 +29,7 @@ BLANK = bytes(TILE_BYTES)
 # is at CHR 0x1A3C0 (tiles $FC/$FD of the item sprite page), blank in older ROMs.
 FIXED_LEFT_ADDRESS = 0x1A3C0
 # Where the 1-up's own tiles sit in the ROM's CHR. On a ROM with the fixed tile they are the 1-up's (a custom player
-# sprite's own doll included), so a 1-Up is drawn from there; older ROMs have the logo there, so ONE_UP_TILES is used.
+# sprite's own doll included), so a 1-Up is drawn from there; older ROMs have the logo there, so a 1-Up stays the logo.
 ONE_UP_ADDRESS = REFERENCE_BANK * BANK_SIZE + AP_TILE_OFFSET
 
 # Palettes. Items $10 and up take their sprite palette from ItemPaletteTable (FullItemShuffle.s in the app), which
@@ -166,7 +163,7 @@ def item_sprite(name: str, sources: dict[int, bytes]) -> bytes | None:
     """The AP tiles drawn as this Z2R item, from the ROM's own tiles (so custom item sprites carry over), or None if it
     isn't a Z2R item with a sprite. A 16 pixel wide item is squeezed to 8, keeping a drawn pixel of each pair."""
     if name == "1-Up":
-        return sources.get(ONE_UP_ADDRESS, ONE_UP_TILES)
+        return sources.get(ONE_UP_ADDRESS)
     tiles = ITEM_TILES.get(name)
     if not tiles or any(tile.address not in sources for tile in tiles):
         return None
@@ -196,7 +193,7 @@ def wide_item_sprite(name: str, sources: dict[int, bytes]) -> bytes | None:
     ones (RIGHT_TILE_ADDRESS), 64 bytes. The game flips the right sprite, so its tiles are stored mirrored. An 8 pixel
     item gets a blank right half, as the game draws it. None if it isn't a Z2R item with a sprite."""
     if name == "1-Up":
-        return sources.get(ONE_UP_ADDRESS, ONE_UP_TILES) + BLANK
+        return sources[ONE_UP_ADDRESS] + BLANK if ONE_UP_ADDRESS in sources else None
     tiles = ITEM_TILES.get(name)
     if not tiles or any(tile.address not in sources for tile in tiles):
         return None
